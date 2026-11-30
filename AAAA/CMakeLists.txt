@@ -14,7 +14,7 @@ FetchContent_Declare(SFML
 FetchContent_MakeAvailable(SFML)
 
 add_executable(AAAA main.cpp)
-target_link_libraries(AAAA PRIVATE sfml-graphics)
+target_link_libraries(AAAA PRIVATE sfml-graphics sfml-audio)
 target_compile_features(AAAA PRIVATE cxx_std_17)
 
 if(WIN32)

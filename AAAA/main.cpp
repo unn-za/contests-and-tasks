@@ -2,6 +2,8 @@
 #include <iostream>
 #include <random>
 #include <ctime>
+#include <SFML/Audio.hpp>
+
 
 class Button {
 public:
@@ -123,6 +125,12 @@ int main() {
 
     bool wasHovered = false;
 
+   //добавляю музыку для заставки
+    sf::Music winMusic;
+    winMusic.openFromFile("../R_cali.ogg");
+    if (!winMusic.openFromFile("../R_cali.ogg"))
+        std::cerr << "No music found";
+
     while (window.isOpen()) {
         sf::Event event;
 
@@ -153,6 +161,7 @@ int main() {
 
                     if (button.click(mousePos)) {
                         button.isVisible = false;
+                        winMusic.play();
                         std::cout << "!Z YOU WON Z!" << std::endl;
                     }
                 }
