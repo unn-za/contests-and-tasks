@@ -2,6 +2,7 @@
 #include <iostream>
 #include <random>
 #include <ctime>
+#include <algorithm>
 #include <SFML/Audio.hpp>
 
 
@@ -34,13 +35,33 @@ public:
         text.setFillColor(sf::Color::White);
         text.setStyle(sf::Text::Bold);
 
-        //
         sf::FloatRect textBounds = text.getLocalBounds();
         text.setOrigin(textBounds.left + textBounds.width / 2,
                       textBounds.top + textBounds.height / 2);
         text.setPosition(position);
 
         isVisible = true;
+    }
+
+    // плавное появление: 0 = невидимо, 255 = полностью видно
+    void setOpacity(sf::Uint8 alpha) {
+        sf::Color fill = shape.getFillColor();
+        fill.a = alpha;
+        shape.setFillColor(fill);
+
+        sf::Color outline = shape.getOutlineColor();
+        outline.a = alpha;
+        shape.setOutlineColor(outline);
+
+        sf::Color textColor = text.getFillColor();
+        textColor.a = alpha;
+        text.setFillColor(textColor);
+    }
+
+    // удобно двигать кнопку и текст вместе одной командой
+    void setPosition(const sf::Vector2f& pos) {
+        shape.setPosition(pos);
+        text.setPosition(pos);
     }
 
     bool cover(const sf::Vector2f& mousePos) {
@@ -127,9 +148,27 @@ int main() {
 
    //добавляю музыку для заставки
     sf::Music winMusic;
-    winMusic.openFromFile("../R_cali.ogg");
     if (!winMusic.openFromFile("../R_cali.ogg"))
         std::cerr << "No music found";
+
+    // --- фазовая логика показа заставки ---
+    // часы нужны чтобы отсчитывать секунды от клика по кнопке
+    sf::Clock phaseClock;
+    // флаг что сейчас идёт заставка (кнопка спрятана, спрайт виден)
+    bool winScreenActive = false;
+    // пока true — кнопка не прыгает от мыши
+    bool buttonJumping   = true;
+
+    // сколько секунд показываем только сквида
+    const float WIN_SCREEN_DURATION = 7.0f;
+    // сколько секунд кнопка проявляется после сквида
+    const float FADE_IN_DURATION    = 3.0f;
+
+    // если поставишь true — после появления кнопка снова начнёт убегать
+    const bool RESUME_JUMPING_AFTER_REAPPEAR = false;
+
+    // центр окна — сюда поставим кнопку после заставки
+    const sf::Vector2f CENTER(WINDOW_WIDTH / 2.f, WINDOW_HEIGHT / 2.f);
 
     while (window.isOpen()) {
         sf::Event event;
@@ -137,10 +176,43 @@ int main() {
         //mapPixelToCoords для корректного преобразования при измененном view
         sf::Vector2f mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
 
+        // если идёт заставка — считаем время и разруливаем фазы
+        if (winScreenActive) {
+            float elapsed = phaseClock.getElapsedTime().asSeconds();
+
+            if (elapsed < WIN_SCREEN_DURATION) {
+                // первая фаза: только спрайт, кнопку прячем
+                button.isVisible = false;
+            }
+            else if (elapsed < WIN_SCREEN_DURATION + FADE_IN_DURATION) {
+                // вторая фаза: t от 0 до 1, кроссфейд спрайта и кнопки
+                float t = (elapsed - WIN_SCREEN_DURATION) / FADE_IN_DURATION;
+                button.isVisible = true;
+                button.setPosition(CENTER);
+                // кнопка проявляется — альфа 0..255
+                button.setOpacity(static_cast<sf::Uint8>(255 * t));
+                // спрайт растворяется — альфа 255..0
+                winSprite.setColor(sf::Color(255, 255, 255,
+                                             static_cast<sf::Uint8>(255 * (1.0f - t))));
+            }
+            else {
+                // третья фаза: всё готово, кнопка стоит по центру и не прыгает
+                winScreenActive = false;
+                button.isVisible = true;
+                button.setPosition(CENTER);
+                button.setOpacity(255);
+                winSprite.setColor(sf::Color(255, 255, 255, 0));
+                buttonJumping = RESUME_JUMPING_AFTER_REAPPEAR;
+                // ставим wasHovered=true чтобы не сработал ложный прыжок сразу
+                wasHovered = true;
+            }
+        }
+
         bool isHovered = button.cover(mousePos);
 
         // реагируем только на момент начала наведения, а не постоянное нахождение
-        if (isHovered && !wasHovered) {
+        // плюс проверяем что не идёт заставка и прыжки вообще разрешены
+        if (!winScreenActive && buttonJumping && isHovered && !wasHovered) {
             button.move_random();
             // добавил задержку тк были баги при резких движениях мыши
             sf::sleep(sf::milliseconds(50));
@@ -156,11 +228,18 @@ int main() {
             if (event.type == sf::Event::MouseButtonPressed) {
                 if (event.mouseButton.button == sf::Mouse::Left) {
                     // используем координаты из события для точности
-                    sf::Vector2f mousePos = window.mapPixelToCoords(
+                    sf::Vector2f clickPos = window.mapPixelToCoords(
                         sf::Vector2i(event.mouseButton.x, event.mouseButton.y));
 
-                    if (button.click(mousePos)) {
+                    // клик только если не в заставке — иначе можно случайно нажать
+                    if (!winScreenActive && button.click(clickPos)) {
                         button.isVisible = false;
+                        buttonJumping = false;
+                        // запускаем заставку: обнуляем таймер и включаем музыку
+                        winScreenActive = true;
+                        phaseClock.restart();
+                        winSprite.setColor(sf::Color::White);
+                        winMusic.stop();
                         winMusic.play();
                         std::cout << "!Z YOU WON Z!" << std::endl;
                     }
@@ -175,12 +254,12 @@ int main() {
 
         window.clear(sf::Color(40, 40, 50));
 
-        button.draw(window);
-
-        if (!button.isVisible) {
-            //window.draw(winText);
+        // спрайт рисуем только во время заставки
+        if (winScreenActive) {
             window.draw(winSprite);
         }
+
+        button.draw(window);
 
         window.display();
     }
