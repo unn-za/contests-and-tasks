@@ -25,7 +25,6 @@ public:
         shape.setOutlineColor(sf::Color::White);
         shape.setOutlineThickness(2);
 
-        // origin смещается в центр для удобного позиционирования
         shape.setOrigin(size.x / 2, size.y / 2);
         shape.setPosition(position);
 
@@ -43,7 +42,6 @@ public:
         isVisible = true;
     }
 
-    // плавное появление: 0 = невидимо, 255 = полностью видно
     void setOpacity(sf::Uint8 alpha) {
         sf::Color fill = shape.getFillColor();
         fill.a = alpha;
@@ -58,7 +56,6 @@ public:
         text.setFillColor(textColor);
     }
 
-    // удобно двигать кнопку и текст вместе одной командой
     void setPosition(const sf::Vector2f& pos) {
         shape.setPosition(pos);
         text.setPosition(pos);
@@ -76,9 +73,7 @@ public:
 
     void move_random() {
         if (!isVisible) return;
-        //static для однократной инициализации генератора
         static std::mt19937 rng(static_cast<unsigned>(std::time(nullptr)));
-        // границы с учётом half-size чтобы кнопка не выходила за края
         std::uniform_real_distribution<float> distX(size.x / 2, windowSize.x - size.x / 2);
         std::uniform_real_distribution<float> distY(size.y / 2, windowSize.y - size.y / 2);
 
@@ -97,13 +92,39 @@ public:
     }
 };
 
-// состояния игры — так проще понимать что сейчас на экране
+// состояния игры — добавил RhythmGame для новой мини-игры
 enum class GameState {
-    JumpingStart,  // стартовая кнопка прыгает от мыши
-    WinScreen,     // показываем сквида, потом кроссфейд в кнопку menu
-    MenuButton,    // кнопка menu по центру, не прыгает, ждём клика
-    MainMenu       // чёрный фон и заголовок UnPlay
+    JumpingStart,
+    WinScreen,
+    MenuButton,
+    MainMenu,
+    RhythmGame   // новая игра: жмём стрелочки
 };
+
+
+// стрелка в виде 7-угольника — проще, чем искать юникод-символы в шрифте
+sf::ConvexShape makeArrowShape() {
+    sf::ConvexShape a;
+    a.setPointCount(7);
+    a.setPoint(0, sf::Vector2f(0, -30));    // остриё
+    a.setPoint(1, sf::Vector2f(20, -5));    // правое плечо
+    a.setPoint(2, sf::Vector2f(7, -5));     // угол головы справа
+    a.setPoint(3, sf::Vector2f(7, 25));     // низ справа
+    a.setPoint(4, sf::Vector2f(-7, 25));    // низ слева
+    a.setPoint(5, sf::Vector2f(-7, -5));    // угол головы слева
+    a.setPoint(6, sf::Vector2f(-20, -5));   // левое плечо
+    return a;
+}
+
+// случайная стрелка из трёх (вверх / влево / вправо)
+sf::Keyboard::Key randomArrowKey(std::mt19937& rng) {
+    std::uniform_int_distribution<int> d(0, 2);
+    int r = d(rng);
+    if (r == 0) return sf::Keyboard::Up;
+    if (r == 1) return sf::Keyboard::Left;
+    return sf::Keyboard::Right;
+}
+
 
 int main() {
     const unsigned int WINDOW_WIDTH = 800;
@@ -135,20 +156,25 @@ int main() {
     winSprite.setPosition(WINDOW_WIDTH / 2, WINDOW_HEIGHT / 2);
 
     sf::Vector2f buttonSize(120, 60);
-    // стартовая кнопка — которая прыгает от мыши
     Button startButton(font, "START",
                        sf::Vector2f(WINDOW_WIDTH / 2, WINDOW_HEIGHT / 2),
                        buttonSize,
                        sf::Vector2f(WINDOW_WIDTH, WINDOW_HEIGHT));
 
-    // отдельная кнопка меню — появляется после сквида, ведёт в главное меню
     Button menuButton(font, "MENU",
                       sf::Vector2f(WINDOW_WIDTH / 2, WINDOW_HEIGHT / 2),
                       buttonSize,
                       sf::Vector2f(WINDOW_WIDTH, WINDOW_HEIGHT));
     menuButton.isVisible = false;
 
-    // заголовок UnPlay для главного меню
+    // === кнопка PLAY для главного меню ===
+    // ставим под заголовком, скрыта пока не дойдём до MainMenu
+    Button playButton(font, "PLAY",
+                      sf::Vector2f(WINDOW_WIDTH / 2.f, WINDOW_HEIGHT / 2.f + 20.f),
+                      buttonSize,
+                      sf::Vector2f(WINDOW_WIDTH, WINDOW_HEIGHT));
+    playButton.isVisible = false;
+
     sf::Text gameTitle;
     gameTitle.setFont(font);
     gameTitle.setString("UnPlay");
@@ -158,10 +184,8 @@ int main() {
     sf::FloatRect titleBounds = gameTitle.getLocalBounds();
     gameTitle.setOrigin(titleBounds.left + titleBounds.width / 2,
                         titleBounds.top + titleBounds.height / 2);
-    // сверху по центру
     gameTitle.setPosition(WINDOW_WIDTH / 2.f, 110.f);
 
-    // подпись под заголовком, чтобы меню не выглядело пустым
     sf::Text menuHint;
     menuHint.setFont(font);
     menuHint.setString("Main menu");
@@ -172,53 +196,75 @@ int main() {
                        hintBounds.top + hintBounds.height / 2);
     menuHint.setPosition(WINDOW_WIDTH / 2.f, 190.f);
 
-    //добавляю музыку для заставки
     sf::Music winMusic;
     if (!winMusic.openFromFile("../R_cali.ogg"))
         std::cerr << "No music found";
 
-    // начальное состояние — прыгающая кнопка старта
     GameState state = GameState::JumpingStart;
 
-    // часы нужны чтобы отсчитывать секунды от клика по кнопке старта
     sf::Clock phaseClock;
     bool wasHovered = false;
 
-    // сколько секунд показываем только сквида
     const float WIN_SCREEN_DURATION = 7.0f;
-    // сколько секунд после этого кнопка menu проявляется
     const float FADE_IN_DURATION    = 3.0f;
 
-    // центр окна — сюда поставим кнопку menu после заставки
     const sf::Vector2f CENTER(WINDOW_WIDTH / 2.f, WINDOW_HEIGHT / 2.f);
+
+    // ============ ПЕРЕМЕННЫЕ ДЛЯ ИГРЫ СО СТРЕЛКАМИ ============
+    std::mt19937 rng(static_cast<unsigned>(std::time(nullptr)));
+
+    std::vector<sf::Keyboard::Key> noteQueue;   // [0] текущая, [1] и [2] — следующие
+    float currentNoteTime = 0;                  // сколько секунд висит текущая стрелка
+    float flashTimer = 0;                       // таймер вспышки
+    bool inFlash = false;                       // сейчас показываем результат
+    bool flashSuccess = false;                  // правильно нажали или нет
+    sf::Clock rhythmClock;
+    const float NOTE_TIME_LIMIT = 1.0f;         // 1 секунда на нажатие
+
+    // подсказка внизу экрана
+    sf::Text rhythmHint;
+    rhythmHint.setFont(font);
+    rhythmHint.setString("Press the arrow keys!");
+    rhythmHint.setCharacterSize(24);
+    rhythmHint.setFillColor(sf::Color(150, 150, 160));
+    sf::FloatRect rh = rhythmHint.getLocalBounds();
+    rhythmHint.setOrigin(rh.left + rh.width / 2, rh.top + rh.height / 2);
+    rhythmHint.setPosition(WINDOW_WIDTH / 2.f, WINDOW_HEIGHT - 60.f);
+
+    // запуск новой игры со стрелками
+    auto startRhythmGame = [&]() {
+        noteQueue.clear();
+        noteQueue.push_back(randomArrowKey(rng));
+        noteQueue.push_back(randomArrowKey(rng));
+        noteQueue.push_back(randomArrowKey(rng));
+        currentNoteTime = 0;
+        flashTimer = 0;
+        inFlash = false;
+        flashSuccess = false;
+        rhythmClock.restart();
+    };
 
     while (window.isOpen()) {
         sf::Event event;
 
-        //mapPixelToCoords для корректного преобразования при измененном view
         sf::Vector2f mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
 
-        // фаза заставки: считаем время и разруливаем переходы
+        // фаза заставки
         if (state == GameState::WinScreen) {
             float elapsed = phaseClock.getElapsedTime().asSeconds();
 
             if (elapsed < WIN_SCREEN_DURATION) {
-                // первая фаза: только спрайт, кнопки нет
                 menuButton.isVisible = false;
             }
             else if (elapsed < WIN_SCREEN_DURATION + FADE_IN_DURATION) {
-                // вторая фаза: t от 0 до 1, сквид растворяется, menu проявляется
                 float t = (elapsed - WIN_SCREEN_DURATION) / FADE_IN_DURATION;
                 menuButton.isVisible = true;
                 menuButton.setPosition(CENTER);
-                // кнопка проявляется — альфа 0..255
                 menuButton.setOpacity(static_cast<sf::Uint8>(255 * t));
-                // спрайт растворяется — альфа 255..0
                 winSprite.setColor(sf::Color(255, 255, 255,
                                              static_cast<sf::Uint8>(255 * (1.0f - t))));
             }
             else {
-                // третья фаза: кнопка menu по центру, полностью видна, не прыгает
                 state = GameState::MenuButton;
                 menuButton.isVisible = true;
                 menuButton.setPosition(CENTER);
@@ -227,13 +273,11 @@ int main() {
             }
         }
 
-        // прыжок работает только на стартовой кнопке
+        // прыжок стартовой кнопки
         if (state == GameState::JumpingStart) {
             bool isHovered = startButton.cover(mousePos);
-            // реагируем только на момент начала наведения, а не постоянное нахождение
             if (isHovered && !wasHovered) {
                 startButton.move_random();
-                // добавил задержку тк были баги при резких движениях мыши
                 sf::sleep(sf::milliseconds(50));
             }
             wasHovered = isHovered;
@@ -241,19 +285,67 @@ int main() {
             wasHovered = false;
         }
 
+        // === логика игры со стрелками ===
+        if (state == GameState::RhythmGame) {
+            float dt = rhythmClock.restart().asSeconds();
+
+            if (inFlash) {
+                flashTimer -= dt;
+                if (flashTimer <= 0) {
+                    inFlash = false;
+                    // стрелка "сгорела" — сдвигаем очередь, добавляем новую
+                    noteQueue.erase(noteQueue.begin());
+                    noteQueue.push_back(randomArrowKey(rng));
+                    currentNoteTime = 0;
+                }
+            } else {
+                currentNoteTime += dt;
+                // не успел нажать за секунду — промах
+                if (currentNoteTime > NOTE_TIME_LIMIT) {
+                    inFlash = true;
+                    flashSuccess = false;
+                    flashTimer = 0.3f;
+                }
+            }
+        }
+
         while (window.pollEvent(event)) {
             if (event.type == sf::Event::Closed) {
                 window.close();
             }
 
+            // === клавиатура ===
+            if (event.type == sf::Event::KeyPressed) {
+                if (event.key.code == sf::Keyboard::Escape) {
+                    // из мини-игры — обратно в меню, иначе закрыть окно
+                    if (state == GameState::RhythmGame) {
+                        state = GameState::MainMenu;
+                        playButton.isVisible = true;
+                    } else {
+                        window.close();
+                    }
+                }
+                else if (state == GameState::RhythmGame && !inFlash) {
+                    sf::Keyboard::Key k = event.key.code;
+                    if (k == sf::Keyboard::Up ||
+                        k == sf::Keyboard::Left ||
+                        k == sf::Keyboard::Right) {
+                        // правильно или нет — в любом случае вспышка и сдвиг
+                        bool correct = (noteQueue[0] == k);
+                        inFlash = true;
+                        flashSuccess = correct;
+                        flashTimer = 0.3f;
+                    }
+                }
+            }
+
+            // === мышь ===
             if (event.type == sf::Event::MouseButtonPressed &&
                 event.mouseButton.button == sf::Mouse::Left) {
 
-                // используем координаты из события для точности
                 sf::Vector2f clickPos = window.mapPixelToCoords(
                     sf::Vector2i(event.mouseButton.x, event.mouseButton.y));
 
-                // клик по стартовой — запускаем заставку со сквидом
                 if (state == GameState::JumpingStart && startButton.click(clickPos)) {
                     startButton.isVisible = false;
                     state = GameState::WinScreen;
@@ -263,30 +355,66 @@ int main() {
                     winMusic.play();
                     std::cout << "!Z YOU WON Z!" << std::endl;
                 }
-                // клик по menu — переходим в главное меню
                 else if (state == GameState::MenuButton && menuButton.click(clickPos)) {
                     menuButton.isVisible = false;
                     winSprite.setColor(sf::Color(255, 255, 255, 0));
                     state = GameState::MainMenu;
+                    // в главном меню показываем кнопку Play
+                    playButton.isVisible = true;
                 }
-            }
-
-            if (event.type == sf::Event::KeyPressed &&
-                event.key.code == sf::Keyboard::Escape) {
-                window.close();
+                else if (state == GameState::MainMenu && playButton.click(clickPos)) {
+                    // кликнули Play — запускаем мини-игру
+                    playButton.isVisible = false;
+                    state = GameState::RhythmGame;
+                    startRhythmGame();
+                }
             }
         }
 
-        // рисуем в зависимости от состояния
+        // === рендер ===
         if (state == GameState::MainMenu) {
-            // чёрный фон и заголовок UnPlay сверху
             window.clear(sf::Color::Black);
             window.draw(gameTitle);
             window.draw(menuHint);
+            playButton.draw(window);
+        }
+        else if (state == GameState::RhythmGame) {
+            window.clear(sf::Color(20, 20, 30));
+
+            // рисуем три стрелки столбиком (текущая → следующая → через одну)
+            for (int i = 0; i < 3 && i < (int)noteQueue.size(); i++) {
+                sf::ConvexShape arr = makeArrowShape();
+
+                float sc, alpha, y;
+                if (i == 0)      { sc = 1.3f;  alpha = 255; y = 350; }  // текущая (в центре)
+                else if (i == 1) { sc = 0.9f;  alpha = 160; y = 260; }  // следующая
+                else             { sc = 0.65f; alpha = 80;  y = 190; }  // через одну
+
+                // поворот под направление (по умолчанию остриё смотрит вверх)
+                sf::Keyboard::Key k = noteQueue[i];
+                if (k == sf::Keyboard::Left)       arr.setRotation(-90);
+                else if (k == sf::Keyboard::Right) arr.setRotation(90);
+
+                arr.setScale(sc, sc);
+
+                sf::Color col = sf::Color::White;
+                if (i == 0 && inFlash) {
+                    col = flashSuccess ? sf::Color(80, 220, 100)   // зелёный
+                                       : sf::Color(220, 60, 60);   // красный
+                }
+                col.a = (sf::Uint8)alpha;
+                arr.setFillColor(col);
+                arr.setOutlineColor(col);
+                arr.setOutlineThickness(2);
+
+                arr.setPosition(WINDOW_WIDTH / 2.f, y);
+                window.draw(arr);
+            }
+
+            window.draw(rhythmHint);
         }
         else {
             window.clear(sf::Color(40, 40, 50));
-            // сквид виден только во время заставки и кроссфейда
             if (state == GameState::WinScreen) {
                 window.draw(winSprite);
             }
