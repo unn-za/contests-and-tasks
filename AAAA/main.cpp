@@ -4,6 +4,9 @@
 #include <ctime>
 #include <algorithm>
 #include <SFML/Audio.hpp>
+#include <vector>
+#include <fstream>
+#include <filesystem>
 
 
 class Button {
@@ -98,8 +101,42 @@ enum class GameState {
     WinScreen,
     MenuButton,
     MainMenu,
-    RhythmGame   // новая игра: жмём стрелочки
+    RhythmGame,   // новая игра: жмём стрелочки
+    Create
 };
+
+struct Note {
+    int timeMs;
+    std::string arrow;
+};
+
+bool saveSong(const std::vector<Note>& song) {
+    std::error_code error;
+    std::filesystem::create_directories("../songs", error);
+    if (error) return false;
+
+    // ищем свободный номер, чтоб не затереть прошлый трек
+    int number = 1;
+    std::string name = "../songs/song1.txt";
+
+    while (std::filesystem::exists(name, error)) {
+        number++;
+        name = "../songs/song" + std::to_string(number) + ".txt";
+    }
+
+    if (error) return false;
+
+    std::ofstream file(name);
+
+    if (!file) return false;
+
+    for (const Note& note : song) {
+        file << note.timeMs << " " << note.arrow << "\n";
+    }
+
+    file.close();
+    return file.good();
+}
 
 
 // стрелка в виде 7-угольника — проще, чем искать юникод-символы в шрифте
@@ -174,6 +211,20 @@ int main() {
                       buttonSize,
                       sf::Vector2f(WINDOW_WIDTH, WINDOW_HEIGHT));
     playButton.isVisible = false;
+
+    Button createButton(font, "CREATE",
+                        sf::Vector2f(WINDOW_WIDTH / 2.f, WINDOW_HEIGHT / 2.f + 100.f),
+                        buttonSize,
+                        sf::Vector2f(WINDOW_WIDTH, WINDOW_HEIGHT));
+
+    std::vector<Note> song;
+    sf::Clock songClock;
+
+    sf::Text createHint("Press LEFT, UP or RIGHT\nEnter - save    Esc - cancel", font, 26);
+    createHint.setPosition(240, 150);
+
+    sf::Text songInfo("", font, 26);
+    songInfo.setPosition(240, 300);
 
     sf::Text gameTitle;
     gameTitle.setFont(font);
@@ -318,11 +369,38 @@ int main() {
             if (event.type == sf::Event::KeyPressed) {
                 if (event.key.code == sf::Keyboard::Escape) {
                     // из мини-игры — обратно в меню, иначе закрыть окно
-                    if (state == GameState::RhythmGame) {
+                    if (state == GameState::RhythmGame || state == GameState::Create) {
+                        window.setKeyRepeatEnabled(true);
                         state = GameState::MainMenu;
                         playButton.isVisible = true;
                     } else {
                         window.close();
+                    }
+                }
+                else if (state == GameState::Create) {
+                    sf::Keyboard::Key k = event.key.code;
+
+                    std::string arrow;
+
+                    if (k == sf::Keyboard::Left) arrow = "LEFT";
+                    if (k == sf::Keyboard::Up) arrow = "UP";
+                    if (k == sf::Keyboard::Right) arrow = "RIGHT";
+
+                    if (!arrow.empty()) {
+                        // считаем время с первой стрелки, а то пока сядешь поудобнее...
+                        if (song.empty()) songClock.restart();
+
+                        song.push_back({songClock.getElapsedTime().asMilliseconds(), arrow});
+
+                        songInfo.setString("Notes: " + std::to_string(song.size()) + "    " + arrow);
+                    }
+                    else if (k == sf::Keyboard::Enter && !song.empty()) {
+                        if (saveSong(song)) {
+                            window.setKeyRepeatEnabled(true);
+                            state = GameState::MainMenu;
+                        } else {
+                            songInfo.setString("Can't save. Press Enter to retry");
+                        }
                     }
                 }
                 else if (state == GameState::RhythmGame && !inFlash) {
@@ -334,7 +412,7 @@ int main() {
                         bool correct = (noteQueue[0] == k);
                         inFlash = true;
                         flashSuccess = correct;
-                        flashTimer = 0.3f;
+                        flashTimer = 0.1f;
                     }
                 }
             }
@@ -362,6 +440,15 @@ int main() {
                     // в главном меню показываем кнопку Play
                     playButton.isVisible = true;
                 }
+                else if (state == GameState::MainMenu && createButton.click(clickPos)) {
+                    song.clear();
+                    songInfo.setString("Notes: 0");
+
+                    // зажали стрелку - записалась только одна
+                    window.setKeyRepeatEnabled(false);
+
+                    state = GameState::Create;
+                }
                 else if (state == GameState::MainMenu && playButton.click(clickPos)) {
                     // кликнули Play — запускаем мини-игру
                     playButton.isVisible = false;
@@ -377,6 +464,12 @@ int main() {
             window.draw(gameTitle);
             window.draw(menuHint);
             playButton.draw(window);
+            createButton.draw(window);
+        }
+        else if (state == GameState::Create) {
+            window.clear(sf::Color(20, 20, 30));
+            window.draw(createHint);
+            window.draw(songInfo);
         }
         else if (state == GameState::RhythmGame) {
             window.clear(sf::Color(20, 20, 30));
